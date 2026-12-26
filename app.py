@@ -1,0 +1,301 @@
+from numpy import char
+import streamlit as st
+import pandas as pd
+import numpy as np
+import xgboost as xgb
+import torch
+import joblib
+import json
+import os
+from transformers import AutoTokenizer, AutoModelForSequenceClassification
+import plotly.graph_objects as go
+
+
+st.set_page_config(
+    page_title="ProdGuard AI Analysis", 
+    layout="wide", 
+    page_icon="🛡️"
+)
+DEVICE = "cpu" # Force CPU for deployment stability
+
+# --- CUSTOM CSS FOR PROFESSIONAL LOOK ---
+st.markdown("""
+<style>
+    .metric-card {
+        background-color: #f0f2f6;
+        border-radius: 10px;
+        padding: 20px;
+        text-align: center;
+    }
+    .stAlert {
+        border-radius: 10px;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# Load Assets (Cached)
+@st.cache_resource
+def load_assets():
+    # A. Load Encoders
+    if not os.path.exists("prodguard_encoders.pkl"):
+        st.error("Missing 'prodguard_encoders.pkl'. Run the Artifact Generation script.")
+        st.stop()
+    encoders = joblib.load("prodguard_encoders.pkl")
+    
+    # B. Load XGBoost (Metadata) - FIXED: Uses .pkl
+    if not os.path.exists("prodguard_metadata_model.pkl"):
+        st.error("Missing 'prodguard_metadata_model.pkl'.")
+        st.stop()
+    model_xgb = joblib.load("prodguard_metadata_model.pkl")
+    
+    # C. Load DistilBERT (Text)
+    if not os.path.exists("./distilbert_specialist"):
+        st.error("Missing './distilbert_specialist' folder.")
+        st.stop()
+    
+    # Use AutoTokenizer/Model for better compatibility
+    tokenizer = AutoTokenizer.from_pretrained("./distilbert_specialist")
+    model_bert = AutoModelForSequenceClassification.from_pretrained("./distilbert_specialist")
+    
+    model_bert.to(DEVICE) # type: ignore
+    model_bert.eval()
+    
+    # D. Load Optimized Weights
+    if os.path.exists("prodguard_weights.json"):
+        with open("prodguard_weights.json", "r") as f:
+            weights = json.load(f)
+    else:
+        # Fallback to the winning logic if file missing
+        weights = {"text_weight": 0.65, "meta_weight": 0.35, "threshold": 0.34}
+        
+    return encoders, model_xgb, tokenizer, model_bert, weights
+
+try:
+    encoders, model_xgb, tokenizer, model_bert, weights = load_assets()
+except Exception as e:
+    st.error(f"System Load Failed: {e}")
+    st.stop()
+
+
+def get_meta_prob(data_dict):
+    df = pd.DataFrame([data_dict])
+    
+    # Apply Encoders
+    for col, le in encoders.items():
+        if col in df.columns:
+            # Handle unknown categories safely
+            val = str(df[col].iloc[0])
+            if val in le.classes_:
+                df[col] = le.transform([val])
+            else:
+                # If unknown, assign to 0 (safe default)
+                df[col] = 0 
+    
+    # --- CRITICAL: Force Column Order to match XGBoost Training ---
+    expected_cols = [
+        'category', 'price', 'seller_rating', 'seller_reviews', 'description_length', 
+        'shipping_time_days', 'spelling_errors', 'domain_age_days', 'contact_info_complete', 
+        'return_policy_clear', 'payment_methods_count', 'views', 'purchases', 'wishlist_adds', 
+        'certification_badges', 'warranty_months', 'bulk_orders', 'unusual_payment_patterns', 
+        'ip_location_mismatch'
+    ]
+    
+    # Ensure all columns exist, fill missing with 0
+    for c in expected_cols:
+        if c not in df.columns:
+            df[c] = 0
+            
+    # Reorder exactly
+    df = df[expected_cols]
+    
+    probs = model_xgb.predict_proba(df)[:, 1]
+    return probs[0]
+
+def get_text_prob(reviews_list):
+    # Mean Pooling
+    inputs = tokenizer(reviews_list, padding="max_length", truncation=True, max_length=128, return_tensors="pt")
+    with torch.no_grad():
+        outputs = model_bert(**inputs)
+        probs = torch.nn.functional.softmax(outputs.logits, dim=-1)[:, 1].numpy()
+    
+    # Calculate Variance for the UI "Reasoning" display
+    variance = np.std(probs)
+    return np.mean(probs), variance
+
+
+c1, c2 = st.columns([1, 5])
+with c1:
+    st.image("https://cdn-icons-png.flaticon.com/512/2345/2345338.png", width=80) 
+with c2:
+    # --- THE CORRECT TITLE ---
+    st.title("ProdGuard: AI-Powered Product Integrity Analysis and Review Credibility Framework")
+    st.markdown(f"**Engine:** Hybrid-V6.1 | **Accuracy:** ~91.7% | **Strategy:** Weighted Fusion (Text {weights['text_weight']*100:.0f}% / Meta {weights['meta_weight']*100:.0f}%)")
+
+st.divider()
+
+col_input, col_res = st.columns([1, 1.2])
+
+with col_input:
+    st.subheader("🕵️ Product Forensics")
+    
+    # --- GROUP 1: BASIC INFO ---
+    with st.expander("1. Basic Metadata", expanded=True):
+        c1, c2 = st.columns(2)
+        category = c1.selectbox("Category", ["Electronics", "Fashion", "Home", "Beauty"])
+        price = c2.number_input("Price ($)", value=25.99)
+        desc_len = st.slider("Description Length (Chars)", 0, 5000, 150)
+        
+    # --- GROUP 2: REPUTATION & SALES ---
+    with st.expander("2. Reputation & Market Stats", expanded=False):
+        c1, c2 = st.columns(2)
+        rating = c1.slider("Avg Rating", 0.0, 5.0, 4.2)
+        ship_days = c2.slider("Shipping Days", 1, 45, 12)
+        
+        purchases = c1.number_input("Total Purchases", value=150)
+        views = c2.number_input("Total Views", value=1200)
+        wishlist = c1.number_input("Wishlist Adds", value=45)
+        warranty = c2.selectbox("Warranty (Months)", [0, 6, 12, 24], index=0)
+        badges = c1.checkbox("Has Verified Badge?", value=False)
+        
+    # --- GROUP 3: RISK FLAGS ---
+    with st.expander("3. Backend Risk Simulations", expanded=False):
+        st.caption("Simulate internal system flags:")
+        c1, c2 = st.columns(2)
+        ip_flag = c1.toggle("IP Location Mismatch", value=False)
+        pay_flag = c2.toggle("Unusual Payment Pattern", value=False)
+        bulk_flag = c1.toggle("Bulk Order Anomaly", value=False)
+        spelling = c2.number_input("Spelling Errors (Detected)", value=0)
+
+    # --- GROUP 4: REVIEWS ---
+    with st.expander("4. Consumer Sentiment", expanded=True):
+        review_input = st.text_area("Paste 5-7 Reviews (Separated by '||')", 
+                     height=150,
+                     placeholder="Item never arrived... || Great product! || Fake!! || ...",
+                     value="The item feels cheap and plastic. || Shipping took forever! || Seller is a scammer. || It broke after one use. || Do not buy this.")
+
+    if st.button("RUN DIAGNOSTICS", type="primary", use_container_width=True):
+        with st.spinner("Analyzing adversarial patterns..."):
+            
+            # 1. Metadata Inference (Using ALL inputs)
+            meta_payload = {
+                # UI Inputs
+                'category': category, 
+                'price': price, 
+                'seller_rating': rating, 
+                'shipping_time_days': ship_days,
+                'description_length': desc_len,
+                'views': views,
+                'purchases': purchases,
+                'wishlist_adds': wishlist,
+                'warranty_months': warranty,
+                'certification_badges': 1 if badges else 0,
+                'ip_location_mismatch': 1 if ip_flag else 0,
+                'unusual_payment_patterns': 1 if pay_flag else 0,
+                'bulk_orders': 1 if bulk_flag else 0,
+                'spelling_errors': spelling,
+                
+                # Logical Defaults for Hidden Features
+                'seller_reviews': 50,           
+                'domain_age_days': 365,         
+                'contact_info_complete': 1,     
+                'return_policy_clear': 1,       
+                'payment_methods_count': 2      
+            }
+            
+            try:
+                prob_meta = get_meta_prob(meta_payload)
+            except Exception as e:
+                st.error(f"Metadata Error: {e}")
+                prob_meta = 0.5 # Fail-safe
+            
+            # 2. Text Inference
+            reviews = [r.strip() for r in review_input.split("||") if r.strip()]
+            if not reviews: reviews = ["Generic product"]
+            prob_text, text_var = get_text_prob(reviews)
+            
+            # 3. Weighted Fusion
+            final_prob = (weights['text_weight'] * prob_text) + (weights['meta_weight'] * prob_meta)
+            
+            # 4. Save to State
+            st.session_state['res'] = {
+                'meta': prob_meta,
+                'text': prob_text,
+                'final': final_prob,
+                'var': text_var,
+                'reviews_count': len(reviews)
+            }
+
+# --- RESULTS DISPLAY ---
+with col_res:
+    if 'res' in st.session_state:
+        r = st.session_state['res']
+        
+        # Verdict Logic
+        threshold = weights['threshold']
+        is_fake = r['final'] > threshold
+        
+        # Dynamic UI Colors
+        main_color = "#ff4b4b" if is_fake else "#21c354"
+        verdict_text = "SUSPICIOUS ACTIVITY DETECTED" if is_fake else "VERIFIED AUTHENTIC"
+        icon = "⛔" if is_fake else "✅"
+        
+        # 1. Big Verdict Banner
+        st.markdown(f"""
+        <div style="background-color: {main_color}; color: white; padding: 20px; border-radius: 10px; text-align: center; margin-bottom: 20px;">
+            <h2 style="margin:0;">{icon} {verdict_text}</h2>
+            <p style="margin:0;">ProdGuard Risk Probability: <b>{r['final']*100:.1f}%</b> (Threshold: {threshold})</p>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # 2. Explainability Gauge
+        st.subheader("🔍 Threat Analysis")
+        
+        fig = go.Figure(go.Indicator(
+            mode = "gauge+number+delta",
+            value = r['final'] * 100,
+            domain = {'x': [0, 1], 'y': [0, 1]},
+            title = {'text': "Counterfeit Probability"},
+            delta = {'reference': threshold * 100, 'increasing': {'color': "red"}},
+            gauge = {
+                'axis': {'range': [0, 100], 'tickwidth': 1, 'tickcolor': "darkblue"},
+                'bar': {'color': main_color},
+                'bgcolor': "white",
+                'borderwidth': 2,
+                'bordercolor': "gray",
+                'steps': [
+                    {'range': [0, 35], 'color': "rgba(0, 255, 0, 0.1)"},
+                    {'range': [35, 100], 'color': "rgba(255, 0, 0, 0.1)"}],
+                'threshold': {
+                    'line': {'color': "black", 'width': 4},
+                    'thickness': 0.75,
+                    'value': threshold * 100}}))
+        fig.update_layout(height=250, margin=dict(l=20,r=20,t=0,b=0))
+        st.plotly_chart(fig, use_container_width=True)
+        
+        # 3. Evidence Breakdown
+        st.markdown("### 📊 Evidence Breakdown")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Seller Meta Risk", f"{r['meta']*100:.0f}%", help="Risk from Price/Rating/Shipping")
+        c2.metric("Linguistic Risk", f"{r['text']*100:.0f}%", help="Risk from Review NLP")
+        c3.metric("Review Variance", f"{r['var']:.3f}", help="High variance = Mixed Signal")
+        
+        # 4. System Logic
+        st.markdown("### 🤖 System Logic")
+        reasons = []
+        if r['final'] > threshold:
+            reasons.append(f"Risk score ({r['final']:.2f}) exceeds safety threshold ({threshold}).")
+            if r['text'] > 0.7:
+                reasons.append("• **Critical:** High-density adversarial patterns in reviews.")
+            if r['meta'] > 0.7:
+                reasons.append("• **Critical:** Seller metadata matches counterfeit profiles.")
+            if r['text'] > 0.6 and r['meta'] < 0.4:
+                reasons.append("• **Camouflage Detected:** Metadata looks safe, but NLP flagged the reviews.")
+        else:
+            reasons.append("Product behavior aligns with legitimate market patterns.")
+            
+        for reason in reasons:
+            st.info(reason)
+
+    else:
+        st.info("👈 Enter product details and click 'Run Diagnostics'")
+
