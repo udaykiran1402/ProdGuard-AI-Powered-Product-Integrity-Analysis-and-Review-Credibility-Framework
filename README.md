@@ -121,3 +121,7 @@ After cloning, the file's SHA-256 can be checked with `Get-FileHash distilbert_s
 ## Author
 
 Uday Kiran Anagalla
+
+## Streamlit deployment branch
+
+The `streamlit-demo` branch preserves the original model from `main`. The LFS checkpoint is fetched once at runtime from the public GitHub repository, verified for its exact size (267,832,560 bytes) and SHA-256, then cached in an ephemeral directory. CPU-only dependencies are used for shared hosting. The original `main` branch remains unchanged. A prediction is not shown if metadata model inference fails.
