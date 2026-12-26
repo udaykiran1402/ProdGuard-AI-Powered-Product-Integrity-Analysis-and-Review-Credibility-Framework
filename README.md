@@ -1,0 +1,76 @@
+# ProdGuard: AI-Powered Product Integrity Analysis and Review Credibility Framework
+
+ProdGuard is a hybrid AI prototype for assessing potentially suspicious e-commerce listings. It combines consumer-review analysis and product/seller metadata to produce a risk score and a breakdown of the contributing signals.
+
+## Problem
+
+Product listings may contain misleading reviews, suspicious seller information, or inconsistent purchase and delivery patterns. ProdGuard explores how combining text and structured data can support risk screening rather than relying on a single signal.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A[Consumer reviews] --> B[DistilBERT classifier]
+    C[Product and seller metadata] --> D[XGBoost classifier]
+    B --> E[Weighted risk fusion]
+    D --> E
+    E --> F[Threshold-based risk verdict]
+    F --> G[Streamlit dashboard]
+```
+
+- **Text model:** DistilBERT sequence classification, with review probabilities averaged across supplied reviews.
+- **Metadata model:** XGBoost classification across 19 structured features, including seller rating, shipping time, warranty, payment and order-related flags.
+- **Fusion:** 65% text risk and 35% metadata risk; the provided configuration uses a decision threshold of 0.32.
+- **Interface:** Interactive Streamlit dashboard with a risk gauge, separate text and metadata scores, review-score variance and rule-based explanations.
+- **Inference:** CPU-based local model inference. The interface loads an external icon.
+
+## Tech stack
+
+Python, Streamlit, PyTorch, Hugging Face Transformers, XGBoost, scikit-learn, pandas, NumPy, joblib and Plotly.
+
+## Repository structure
+
+```text
+app.py
+requirements.txt
+prodguard_encoders.pkl
+prodguard_metadata_model.pkl
+prodguard_weights.json
+distilbert_specialist/
+    config.json
+    special_tokens_map.json
+    tokenizer_config.json
+    vocab.txt
+    model.safetensors  # required checkpoint; add via Git LFS
+```
+
+## Run locally
+
+1. Clone this repository and enter its directory.
+2. Create and activate a Python virtual environment.
+3. Install the required packages:
+
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+4. Ensure the original trained `distilbert_specialist/model.safetensors` checkpoint is present. This file is approximately 268 MB and is not yet included in the repository; it must be added via Git LFS. Once published with Git LFS, use `git lfs pull` after cloning.
+5. Launch the dashboard:
+
+   ```bash
+   streamlit run app.py
+   ```
+
+6. Enter product metadata and reviews separated by `||`, then select **Run Diagnostics**.
+
+## Evaluation and limitations
+
+- This is a screening prototype, not proof of authenticity. A low risk score is not verification that a physical product is genuine.
+- Some backend indicators are simulated or filled with fixed defaults when not supplied.
+- The dashboard contains an approximately 91.7% accuracy label from the original project. The supplied archive does not include the training scripts, evaluation dataset, or reproducible benchmark needed to independently substantiate it.
+- Model training, dataset provenance, and performance validation are not included in this release.
+- Load pickle/joblib artifacts only from trusted sources.
+
+## Author
+
+Uday Kiran Anagalla
