@@ -7,8 +7,10 @@ import torch
 import joblib
 import json
 import os
+import hashlib
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 import plotly.graph_objects as go
+from visual_analysis import load_photo, assess_photo, sample_photos
 
 
 st.set_page_config(
@@ -129,7 +131,7 @@ with c1:
 with c2:
     # --- THE CORRECT TITLE ---
     st.title("ProdGuard: AI-Powered Product Integrity Analysis and Review Credibility Framework")
-    st.markdown(f"**Engine:** Hybrid-V6.1 | **Strategy:** Weighted Fusion (Text {weights['text_weight']*100:.0f}% / Meta {weights['meta_weight']*100:.0f}%)")
+    st.markdown(f"**Engine:** Multimodal evidence | **Listing-risk model:** Weighted fusion (Text {weights['text_weight']*100:.0f}% / Meta {weights['meta_weight']*100:.0f}%)")
 
 st.caption("Experimental risk-screening demonstration, not proof of fraud or authenticity. Use fictional product information and reviews.")
 st.divider()
@@ -147,6 +149,8 @@ with col_input:
             max_chars=150,
             help="Required. Identifies the listing being assessed; it is not an input feature of the trained models."
         )
+        brand = st.text_input("Brand (optional)", max_chars=100, help="Compared with OCR text when a photo is supplied.")
+        model_number = st.text_input("Model / SKU (optional)", max_chars=100, help="Compared with OCR text; not an official serial verification.")
         c1, c2 = st.columns(2)
         category = c1.selectbox("Category", ["Electronics", "Fashion", "Home", "Beauty"])
         price = c2.number_input("Price ($)", value=25.99)
@@ -180,12 +184,75 @@ with col_input:
                      placeholder="Item never arrived... || Great product! || Fake!! || ...",
                      value="The item feels cheap and plastic. || Shipping took forever! || Seller is a scammer. || It broke after one use. || Do not buy this.")
 
+    # --- VISUAL EVIDENCE ---
+    with st.expander("5. Product photos & visual evidence", expanded=True):
+        st.caption("Upload an item or listing photo, then optionally a manufacturer reference of the same view. Use close-up packaging or logo photos for better comparison.")
+        photo_mode = st.radio(
+            "Photo source",
+            ["Upload photos", "Demo: matching packaging", "Demo: different packaging"],
+            horizontal=False,
+        )
+        reference_source = ""
+        photo_bytes = None
+        reference_bytes = None
+        evidence_brand = brand.strip()
+        evidence_model = model_number.strip()
+        if photo_mode == "Upload photos":
+            user_photo = st.file_uploader("Product photo", type=["jpg", "jpeg", "png", "webp"], key="product_photo")
+            ref_photo = st.file_uploader("Trusted reference photo (optional)", type=["jpg", "jpeg", "png", "webp"], key="reference_photo")
+            reference_source = st.text_input(
+                "Reference source (optional)",
+                placeholder="Manufacturer page or catalogue URL",
+                max_chars=300,
+                help="Recorded as supplied, not fetched or independently verified.",
+            )
+            photo_bytes = user_photo.getvalue() if user_photo is not None else None
+            reference_bytes = ref_photo.getvalue() if ref_photo is not None else None
+        else:
+            photo_bytes, reference_bytes = sample_photos(photo_mode == "Demo: different packaging")
+            reference_source = "Synthetic demo — not a real manufacturer reference."
+            evidence_brand = "EXAMPLEBRAND"
+            evidence_model = "X1"
+            st.caption("Synthetic example. Expected packaging: EXAMPLEBRAND / X1. Neither image represents a real product.")
+        photo_image = reference_image = None
+        photo_error = None
+        try:
+            if photo_bytes is not None:
+                photo_image = load_photo(photo_bytes)
+            if reference_bytes is not None:
+                reference_image = load_photo(reference_bytes)
+            if reference_image is not None and photo_image is None:
+                photo_error = "Upload a product photo to compare with the reference."
+        except ValueError as exc:
+            photo_error = str(exc)
+        if photo_error:
+            st.warning(photo_error)
+        else:
+            pcol, rcol = st.columns(2)
+            if photo_image is not None:
+                pcol.image(photo_image, caption="Product photo", use_container_width=True)
+            if reference_image is not None:
+                rcol.image(reference_image, caption="Reference photo", use_container_width=True)
+        st.caption("JPEG, PNG or WebP; up to 10 MB and 20 megapixels per photo. Images are processed in memory. No external image-analysis API is used.")
+
+    # Include all inputs in the signature so the displayed result cannot become stale.
+    input_signature = hashlib.sha256(repr((
+        product_name.strip(), brand.strip(), model_number.strip(), category, price, desc_len,
+        rating, ship_days, purchases, views, wishlist, warranty, badges,
+        ip_flag, pay_flag, bulk_flag, spelling, review_input, photo_mode, reference_source,
+        hashlib.sha256(photo_bytes).hexdigest() if photo_bytes is not None else None,
+        hashlib.sha256(reference_bytes).hexdigest() if reference_bytes is not None else None,
+    )).encode("utf-8")).hexdigest()
+
     if st.button("RUN DIAGNOSTICS", type="primary", use_container_width=True):
         st.session_state.pop("res", None)
         if not product_name.strip():
             st.warning("Enter a product name before running diagnostics.")
             st.stop()
-        with st.spinner("Analyzing adversarial patterns..."):
+        if photo_error:
+            st.warning("Correct the photo input before running diagnostics.")
+            st.stop()
+        with st.spinner("Analyzing reviews, metadata and visual evidence..."):
             
             # 1. Metadata Inference (Using ALL inputs)
             meta_payload = {
@@ -224,14 +291,26 @@ with col_input:
             if not reviews:
                 st.warning("Enter at least one review before running diagnostics.")
                 st.stop()
+            if len(reviews) > 20 or len(review_input) > 20000:
+                st.warning("Use at most 20 reviews and 20,000 characters per test.")
+                st.stop()
             prob_text, text_var = get_text_prob(reviews)
             
             # 3. Weighted Fusion
             final_prob = (weights['text_weight'] * prob_text) + (weights['meta_weight'] * prob_meta)
             
-            # 4. Save to State
+            # 4. Independent visual evidence (not blended into the trained score)
+            visual = assess_photo(photo_image, reference_image, evidence_brand, evidence_model) if photo_image is not None else None
+
+            # 5. Save to State
             st.session_state['res'] = {
                 'product_name': product_name.strip(),
+                'brand': brand.strip(),
+                'model_number': model_number.strip(),
+                'input_signature': input_signature,
+                'visual': visual,
+                'photo_mode': photo_mode,
+                'reference_source': reference_source,
                 'meta': prob_meta,
                 'text': prob_text,
                 'final': final_prob,
@@ -241,11 +320,60 @@ with col_input:
 
 # --- RESULTS DISPLAY ---
 with col_res:
-    if 'res' in st.session_state and st.session_state['res'].get('product_name') == product_name.strip():
+    if 'res' in st.session_state and st.session_state['res'].get('input_signature') == input_signature:
         r = st.session_state['res']
         st.subheader("Product assessed")
         st.text(r['product_name'])
-        st.caption("Risk is estimated from the supplied reviews and metadata, not from the product name or an official authenticity check.")
+        if r.get("brand") or r.get("model_number"):
+            st.text(" / ".join(v for v in (r.get("brand"), r.get("model_number")) if v))
+        st.subheader("Visual evidence")
+        visual = r.get("visual")
+        if visual is None:
+            st.info("No product photo provided. Visual authenticity evidence has not been assessed.")
+        else:
+            if r.get("photo_mode") != "Upload photos":
+                st.caption("Synthetic demonstration; expected brand EXAMPLEBRAND, model X1.")
+            st.caption("Photo checks are separate from the trained listing-risk score. Neither matching images nor a readable QR proves authenticity.")
+            oc = visual["ocr"]
+            st.markdown("**Packaging and label OCR**")
+            st.caption("OCR: " + oc["status"] + " · " + " × ".join(str(x) for x in visual["dimensions"]) + " processed pixels")
+            st.write("Brand — " + visual["brand_match"])
+            st.write("Model — " + visual["model_match"])
+            if oc["text"]:
+                with st.expander("Extracted packaging text"):
+                    st.text(oc["text"])
+            st.markdown("**QR code inspection**")
+            st.write(visual["qr"]["status"])
+            if visual["qr"]["payload"]:
+                st.text(visual["qr"]["payload"])
+                st.caption("Decoded content only; no URL was opened and no manufacturer record was queried.")
+            comparison = visual["comparison"]
+            st.markdown("**Reference photo comparison**")
+            if comparison is None:
+                st.info("Add a trusted reference photo for visual comparison.")
+            else:
+                if r.get("reference_source"):
+                    st.caption("Supplied reference source (unverified)")
+                    st.text(r["reference_source"])
+                if comparison["pixel_identical"]:
+                    st.info("The processed images are pixel-identical. This can also happen when a seller copies a genuine photo.")
+                elif comparison["hash_distance"] == 0:
+                    st.info("The visual fingerprints match, but the pixels differ. Inspect both photos.")
+                else:
+                    st.info("The images differ. Lighting, camera angle, packaging revisions or a different item can cause differences.")
+                hcol, ccol = st.columns(2)
+                hcol.metric("Visual hash distance", f"{comparison['hash_distance']}/64", help="Difference hash: lower means more similar image structure.")
+                ccol.metric("Color overlap", f"{comparison['color_overlap']:.1%}", help="Shared RGB histogram content; not an authenticity score.")
+                if comparison["feature_matches"] is not None:
+                    matches = comparison["feature_matches"]
+                    inliers = comparison["feature_inliers"]
+                    st.write(f"ORB feature matches: {matches}; geometrically consistent: {inliers if inliers is not None else 'not established'}.")
+                else:
+                    st.caption("Local feature matching: " + comparison["feature_status"])
+                st.caption("Compare the same angle and packaging version. Reference provenance is supplied by the user, not verified.")
+        st.divider()
+        st.subheader("Listing risk — reviews and metadata")
+        st.caption("Risk is estimated only from reviews and metadata. Visual evidence is reported separately; this is not an official authenticity check.")
         
         # Verdict Logic
         threshold = weights['threshold']
@@ -314,5 +442,5 @@ with col_res:
             st.info(reason)
 
     else:
-        st.info("👈 Enter the product name, metadata and reviews, then click 'Run Diagnostics'")
+        st.info("👈 Enter product details, optionally add photos, then click 'Run Diagnostics'.")
 
