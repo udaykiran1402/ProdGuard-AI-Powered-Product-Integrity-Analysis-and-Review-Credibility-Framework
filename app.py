@@ -129,8 +129,9 @@ with c1:
 with c2:
     # --- THE CORRECT TITLE ---
     st.title("ProdGuard: AI-Powered Product Integrity Analysis and Review Credibility Framework")
-    st.markdown(f"**Engine:** Hybrid-V6.1 | **Accuracy:** ~91.7% | **Strategy:** Weighted Fusion (Text {weights['text_weight']*100:.0f}% / Meta {weights['meta_weight']*100:.0f}%)")
+    st.markdown(f"**Engine:** Hybrid-V6.1 | **Strategy:** Weighted Fusion (Text {weights['text_weight']*100:.0f}% / Meta {weights['meta_weight']*100:.0f}%)")
 
+st.caption("Experimental risk-screening demonstration, not proof of fraud or authenticity. Use fictional product information and reviews.")
 st.divider()
 
 col_input, col_res = st.columns([1, 1.2])
@@ -140,6 +141,12 @@ with col_input:
     
     # --- GROUP 1: BASIC INFO ---
     with st.expander("1. Basic Metadata", expanded=True):
+        product_name = st.text_input(
+            "Product name *",
+            placeholder="e.g., ExampleBrand Wireless Earbuds X1",
+            max_chars=150,
+            help="Required. Identifies the listing being assessed; it is not an input feature of the trained models."
+        )
         c1, c2 = st.columns(2)
         category = c1.selectbox("Category", ["Electronics", "Fashion", "Home", "Beauty"])
         price = c2.number_input("Price ($)", value=25.99)
@@ -174,6 +181,10 @@ with col_input:
                      value="The item feels cheap and plastic. || Shipping took forever! || Seller is a scammer. || It broke after one use. || Do not buy this.")
 
     if st.button("RUN DIAGNOSTICS", type="primary", use_container_width=True):
+        st.session_state.pop("res", None)
+        if not product_name.strip():
+            st.warning("Enter a product name before running diagnostics.")
+            st.stop()
         with st.spinner("Analyzing adversarial patterns..."):
             
             # 1. Metadata Inference (Using ALL inputs)
@@ -206,11 +217,13 @@ with col_input:
                 prob_meta = get_meta_prob(meta_payload)
             except Exception as e:
                 st.error(f"Metadata Error: {e}")
-                prob_meta = 0.5 # Fail-safe
+                st.stop() # Do not display a synthetic result when model inference fails.
             
             # 2. Text Inference
             reviews = [r.strip() for r in review_input.split("||") if r.strip()]
-            if not reviews: reviews = ["Generic product"]
+            if not reviews:
+                st.warning("Enter at least one review before running diagnostics.")
+                st.stop()
             prob_text, text_var = get_text_prob(reviews)
             
             # 3. Weighted Fusion
@@ -218,6 +231,7 @@ with col_input:
             
             # 4. Save to State
             st.session_state['res'] = {
+                'product_name': product_name.strip(),
                 'meta': prob_meta,
                 'text': prob_text,
                 'final': final_prob,
@@ -227,8 +241,11 @@ with col_input:
 
 # --- RESULTS DISPLAY ---
 with col_res:
-    if 'res' in st.session_state:
+    if 'res' in st.session_state and st.session_state['res'].get('product_name') == product_name.strip():
         r = st.session_state['res']
+        st.subheader("Product assessed")
+        st.text(r['product_name'])
+        st.caption("Risk is estimated from the supplied reviews and metadata, not from the product name or an official authenticity check.")
         
         # Verdict Logic
         threshold = weights['threshold']
@@ -236,14 +253,14 @@ with col_res:
         
         # Dynamic UI Colors
         main_color = "#ff4b4b" if is_fake else "#21c354"
-        verdict_text = "SUSPICIOUS ACTIVITY DETECTED" if is_fake else "VERIFIED AUTHENTIC"
+        verdict_text = "ELEVATED ESTIMATED RISK" if is_fake else "LOWER ESTIMATED RISK"
         icon = "⛔" if is_fake else "✅"
         
         # 1. Big Verdict Banner
         st.markdown(f"""
         <div style="background-color: {main_color}; color: white; padding: 20px; border-radius: 10px; text-align: center; margin-bottom: 20px;">
             <h2 style="margin:0;">{icon} {verdict_text}</h2>
-            <p style="margin:0;">ProdGuard Risk Probability: <b>{r['final']*100:.1f}%</b> (Threshold: {threshold})</p>
+            <p style="margin:0;">Estimated ProdGuard Risk Score: <b>{r['final']*100:.1f}%</b> (Threshold: {threshold})</p>
         </div>
         """, unsafe_allow_html=True)
         
@@ -254,7 +271,7 @@ with col_res:
             mode = "gauge+number+delta",
             value = r['final'] * 100,
             domain = {'x': [0, 1], 'y': [0, 1]},
-            title = {'text': "Counterfeit Probability"},
+            title = {'text': "Estimated Listing Risk"},
             delta = {'reference': threshold * 100, 'increasing': {'color': "red"}},
             gauge = {
                 'axis': {'range': [0, 100], 'tickwidth': 1, 'tickcolor': "darkblue"},
@@ -263,8 +280,8 @@ with col_res:
                 'borderwidth': 2,
                 'bordercolor': "gray",
                 'steps': [
-                    {'range': [0, 35], 'color': "rgba(0, 255, 0, 0.1)"},
-                    {'range': [35, 100], 'color': "rgba(255, 0, 0, 0.1)"}],
+                    {'range': [0, threshold * 100], 'color': "rgba(0, 255, 0, 0.1)"},
+                    {'range': [threshold * 100, 100], 'color': "rgba(255, 0, 0, 0.1)"}],
                 'threshold': {
                     'line': {'color': "black", 'width': 4},
                     'thickness': 0.75,
@@ -287,15 +304,15 @@ with col_res:
             if r['text'] > 0.7:
                 reasons.append("• **Critical:** High-density adversarial patterns in reviews.")
             if r['meta'] > 0.7:
-                reasons.append("• **Critical:** Seller metadata matches counterfeit profiles.")
+                reasons.append("• **Critical:** The metadata model estimated elevated listing risk.")
             if r['text'] > 0.6 and r['meta'] < 0.4:
                 reasons.append("• **Camouflage Detected:** Metadata looks safe, but NLP flagged the reviews.")
         else:
-            reasons.append("Product behavior aligns with legitimate market patterns.")
+            reasons.append("The combined model score is below the configured threshold. This does not establish authenticity.")
             
         for reason in reasons:
             st.info(reason)
 
     else:
-        st.info("👈 Enter product details and click 'Run Diagnostics'")
+        st.info("👈 Enter the product name, metadata and reviews, then click 'Run Diagnostics'")
 
