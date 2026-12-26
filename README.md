@@ -41,12 +41,19 @@ distilbert_specialist/
     special_tokens_map.json
     tokenizer_config.json
     vocab.txt
-    model.safetensors  # required checkpoint; add via Git LFS
+    model.safetensors  # trained checkpoint stored via Git LFS
 ```
 
 ## Run locally
 
-1. Clone this repository and enter its directory.
+1. Install [Git LFS](https://git-lfs.com/) and clone the repository:
+
+   ```bash
+   git lfs install
+   git clone https://github.com/udaykiran1402/ProdGuard-AI-Powered-Product-Integrity-Analysis-and-Review-Credibility-Framework.git
+   cd ProdGuard-AI-Powered-Product-Integrity-Analysis-and-Review-Credibility-Framework
+   git lfs pull
+   ```
 2. Create and activate a Python virtual environment.
 3. Install the required packages:
 
@@ -54,7 +61,7 @@ distilbert_specialist/
    pip install -r requirements.txt
    ```
 
-4. Ensure the original trained `distilbert_specialist/model.safetensors` checkpoint is present. This file is approximately 268 MB and is not yet included in the repository; it must be added via Git LFS. Once published with Git LFS, use `git lfs pull` after cloning.
+4. Verify that `distilbert_specialist/model.safetensors` has been downloaded. The original trained checkpoint is stored in Git LFS (267,832,560 bytes, approximately 268 MB). Use `git lfs pull` in the cloned repository if needed.
 5. Launch the dashboard:
 
    ```bash
