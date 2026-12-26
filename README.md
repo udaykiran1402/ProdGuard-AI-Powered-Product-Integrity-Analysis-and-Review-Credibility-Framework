@@ -4,6 +4,8 @@ ProdGuard is a hybrid AI prototype for assessing potentially suspicious e-commer
 
 **Project type:** Applied machine learning · NLP · Computer-assisted risk screening
 
+**Live demo:** [Open ProdGuard on Streamlit Community Cloud](https://integrity-guard-demo-udaykiran.streamlit.app/) — deployed from the [`streamlit-demo`](https://github.com/udaykiran1402/ProdGuard-AI-Powered-Product-Integrity-Analysis-and-Review-Credibility-Framework/tree/streamlit-demo) branch using the original SHA-256-verified checkpoint. Cold starts can take time. The demo is an experimental risk-screening tool, not a validated product-authentication service.
+
 ## Problem
 
 Product listings may contain misleading reviews, suspicious seller information, or inconsistent purchase and delivery patterns. ProdGuard explores how combining text and structured data can support risk screening rather than relying on a single signal.
