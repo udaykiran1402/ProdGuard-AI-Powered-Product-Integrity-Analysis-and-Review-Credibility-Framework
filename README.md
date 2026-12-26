@@ -28,6 +28,10 @@ flowchart LR
 - **Interface:** Interactive Streamlit dashboard with a risk gauge, separate text and metadata scores, review-score variance and rule-based explanations.
 - **Inference:** CPU-based local model inference. The interface loads an external icon.
 
+## Product identification
+
+Enter a required product name, then provide the listing and seller metadata and review text. The diagnostic report displays the entered name alongside the model risk score. Product names identify the assessed listing; they are not trained model features or proof of authenticity. Official manufacturer records, seller authorization and serial-number verification would be complementary checks.
+
 ## How the risk score is calculated
 
 The text classifier returns a suspicious-review probability for each review. Their mean is combined with the metadata classifier's probability:
