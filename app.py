@@ -10,6 +10,58 @@ import os
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 import plotly.graph_objects as go
 
+from pathlib import Path
+import hashlib
+import shutil
+import tempfile
+from urllib.request import urlopen, Request
+
+MODEL_SHA256 = "edadecd729a856a9f89001740f0599a8d22021f691083b12a3eb752d6e97e622"
+MODEL_SIZE = 267832560
+MODEL_URL = "https://media.githubusercontent.com/media/udaykiran1402/ProdGuard-AI-Powered-Product-Integrity-Analysis-and-Review-Credibility-Framework/main/distilbert_specialist/model.safetensors"
+
+
+def verified_model_dir():
+    """Use the exact original checkpoint, downloading only on cache miss."""
+    source = Path(__file__).resolve().parent / "distilbert_specialist"
+    target = Path(tempfile.gettempdir()) / ("prodguard-" + MODEL_SHA256[:12])
+    target.mkdir(parents=True, exist_ok=True)
+    for name in ("config.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.txt"):
+        shutil.copyfile(source / name, target / name)
+    weight = target / "model.safetensors"
+    def sha256_file(path):
+        digest = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    if weight.is_file() and weight.stat().st_size == MODEL_SIZE and sha256_file(weight) == MODEL_SHA256:
+        return str(target)
+    local = source / "model.safetensors"
+    if local.is_file() and local.stat().st_size == MODEL_SIZE and sha256_file(local) == MODEL_SHA256:
+        return str(source)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=target, suffix=".part", delete=False) as fh:
+            tmp = Path(fh.name)
+            digest = hashlib.sha256()
+            total = 0
+            with urlopen(Request(MODEL_URL, headers={"User-Agent": "ProdGuard-model-loader"}), timeout=120) as response:
+                for chunk in iter(lambda: response.read(1024 * 1024), b""):
+                    total += len(chunk)
+                    if total > MODEL_SIZE:
+                        raise RuntimeError("Checkpoint download is larger than expected.")
+                    digest.update(chunk)
+                    fh.write(chunk)
+        if total != MODEL_SIZE or digest.hexdigest() != MODEL_SHA256:
+            raise RuntimeError("Checkpoint failed size or SHA-256 verification.")
+        tmp.replace(weight)
+        return str(target)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
 
 st.set_page_config(
     page_title="ProdGuard AI Analysis", 
@@ -17,6 +69,8 @@ st.set_page_config(
     page_icon="🛡️"
 )
 DEVICE = "cpu" # Force CPU for deployment stability
+# Avoid oversubscribing shared CPU resources.
+torch.set_num_threads(1)
 
 # --- CUSTOM CSS FOR PROFESSIONAL LOOK ---
 st.markdown("""
@@ -54,8 +108,9 @@ def load_assets():
         st.stop()
     
     # Use AutoTokenizer/Model for better compatibility
-    tokenizer = AutoTokenizer.from_pretrained("./distilbert_specialist")
-    model_bert = AutoModelForSequenceClassification.from_pretrained("./distilbert_specialist")
+    model_dir = verified_model_dir()
+    tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
+    model_bert = AutoModelForSequenceClassification.from_pretrained(model_dir, local_files_only=True)
     
     model_bert.to(DEVICE) # type: ignore
     model_bert.eval()
@@ -129,8 +184,9 @@ with c1:
 with c2:
     # --- THE CORRECT TITLE ---
     st.title("ProdGuard: AI-Powered Product Integrity Analysis and Review Credibility Framework")
-    st.markdown(f"**Engine:** Hybrid-V6.1 | **Accuracy:** ~91.7% | **Strategy:** Weighted Fusion (Text {weights['text_weight']*100:.0f}% / Meta {weights['meta_weight']*100:.0f}%)")
+    st.markdown(f"**Engine:** Hybrid-V6.1 | **Strategy:** Weighted Fusion (Text {weights['text_weight']*100:.0f}% / Meta {weights['meta_weight']*100:.0f}%)")
 
+st.caption("Experimental risk-screening demonstration, not proof of fraud or authenticity. Use fictional product information and reviews.")
 st.divider()
 
 col_input, col_res = st.columns([1, 1.2])
@@ -206,11 +262,16 @@ with col_input:
                 prob_meta = get_meta_prob(meta_payload)
             except Exception as e:
                 st.error(f"Metadata Error: {e}")
-                prob_meta = 0.5 # Fail-safe
+                st.stop() # Do not display a synthetic result if an actual model fails.
             
             # 2. Text Inference
             reviews = [r.strip() for r in review_input.split("||") if r.strip()]
-            if not reviews: reviews = ["Generic product"]
+            if not reviews:
+                st.warning("Enter at least one fictional review before running diagnostics.")
+                st.stop()
+            if len(reviews) > 20 or len(review_input) > 20000:
+                st.warning("Use at most 20 reviews and 20,000 characters per test.")
+                st.stop()
             prob_text, text_var = get_text_prob(reviews)
             
             # 3. Weighted Fusion
@@ -236,7 +297,7 @@ with col_res:
         
         # Dynamic UI Colors
         main_color = "#ff4b4b" if is_fake else "#21c354"
-        verdict_text = "SUSPICIOUS ACTIVITY DETECTED" if is_fake else "VERIFIED AUTHENTIC"
+        verdict_text = "ELEVATED ESTIMATED RISK" if is_fake else "LOWER ESTIMATED RISK"
         icon = "⛔" if is_fake else "✅"
         
         # 1. Big Verdict Banner
